@@ -178,3 +178,15 @@ test("overlap is judged on the real shape: an L leaves room in its notch", async
   assert.equal(footprintsOverlap({ ...box(0, 0), angleDeg: 45 }, box(4.9, 0)), false, "a turned box whose corner stops short");
   assert.equal(footprintsOverlap({ ...box(0, 0), angleDeg: 45 }, box(4.5, 0)), true, "a turned box whose corner pokes in");
 });
+
+test("selected rectangular footprints carry clipped metre cells through a clockwise quarter-turn", async () => {
+  const { structureMarkup } = await import("../src/render-site-map.mjs");
+  const view = { e0: 0, n1: 0, scale: 10, offsetX: 0, offsetY: 0 };
+  const rect = { id: "r", name: "Rectangle", category: "permanent", east: 0, north: 0, length: 2.5, width: 1.5, angleDeg: 90 };
+  const ink = structureMarkup(rect, view, true);
+  assert.equal((ink.match(/class="metre-cell"/g) ?? []).length, 3);
+  assert.match(ink, /points="-2.5,-7.5 -2.5,7.5"/);
+  assert.doesNotMatch(structureMarkup(rect, view, false), /metre-cell/);
+  assert.doesNotMatch(structureMarkup({...rect, round:true}, view, true), /metre-cell/);
+  assert.doesNotMatch(structureMarkup({...rect, width:1, length:1}, view, true), /metre-cell/);
+});

@@ -1,3 +1,6 @@
+import { toSite } from "./footprint-grid.mjs";
+export { localAxes } from "./footprint-grid.mjs";
+
 const finite = (value) => Number.isFinite(value);
 
 // An invented example site. Nothing here is surveyed or copied from a real place: it is
@@ -81,19 +84,10 @@ export const siteModel = {
   }
 };
 
-export const localAxes = (angleDeg) => {
-  const radians = angleDeg * Math.PI / 180;
-  return {
-    width: [Math.cos(radians), -Math.sin(radians)],
-    length: [Math.sin(radians), Math.cos(radians)]
-  };
-};
-
 // Footprint corners. A structure is a rectangle unless it gives `outline` (its own
 // corners as [across, along] metres from its centre; any simple shape) or `round: true` (a
 // circle whose diameter is its width).
-export const structureCorners = (structure) => {
-  const axes = localAxes(structure.angleDeg);
+export function structureCorners(structure) {
   const local = structure.round
     ? Array.from({ length: 24 }, (_, index) => [Math.cos(index / 24 * 2 * Math.PI) * structure.width / 2, Math.sin(index / 24 * 2 * Math.PI) * structure.width / 2])
     : structure.outline ?? [
@@ -102,11 +96,11 @@ export const structureCorners = (structure) => {
         [structure.width / 2, structure.length / 2],
         [-structure.width / 2, structure.length / 2]
       ];
-  return local.map(([across, along]) => ({
-    east: structure.east + axes.width[0] * across + axes.length[0] * along,
-    north: structure.north + axes.width[1] * across + axes.length[1] * along
-  }));
-};
+  return local.map(([across, along]) => {
+    const { east, north } = toSite(structure, along, across);
+    return { east, north };
+  });
+}
 
 export const pointInsidePerimeter = (point, perimeter = siteModel.perimeter) => {
   let inside = false;
