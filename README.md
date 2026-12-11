@@ -225,7 +225,7 @@ Opened in a browser, `dist/site-map.html` is also a layout editor. Drag a
 structure or a perimeter corner (positions snap to half a metre), rotate the
 selected structure with the buttons or the `[` and `]` keys, nudge it with the
 arrow keys, and add or remove structures: containers, service units, round
-ones and ones with an angled corner. A structure that
+ones and ones with an angled corner. Choose **+ Square** or **+ Rectangle**, then click the map to place its centre. Squares start at 1 × 1 m and resize with equal sides. Rectangle length and width are independent. **1 m cells on selection** shows the local grid, including partial cells at the boundary. **Turn 90° right** rotates the grid with its footprint. **Snap centre to 1 m** changes the structure drag and keyboard step to whole metres. A structure that
 overlaps another or leaves the perimeter is outlined in red and named in the
 status line. **Copy layout** gives the `structures` and `perimeter` text to
 paste into `src/site-model.mjs`; nothing is saved until you do. Zones, gates,
