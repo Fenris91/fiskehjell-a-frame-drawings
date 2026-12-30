@@ -1,6 +1,7 @@
 // The drawing sheet for any building the geometry core can describe: plan, side
 // and end elevations at one shared scale, a 3D sketch, schedules, and an audit
 // layer that can be switched on over the same drawing.
+import { interiorSketches } from "./interior-sketch.mjs";
 import { buildingModel } from "./building.mjs";
 import { convexHull, solidFaces } from "./geometry.mjs";
 import { depthOf, dot3, facing, fit, view } from "./sketch3d.mjs";
@@ -281,7 +282,8 @@ export function renderBuildingSheet(spec, { audit = false } = {}) {
   faces.sort(solid.kind === "extrusion"
     ? (a, b) => (a.kind === "roof") - (b.kind === "roof")
     : (a, b) => depthOf(b) - depthOf(a));
-  const K = fit(faces.flatMap((face) => face.points), { x: 690, y: 110, w: 250, h: 280 });
+  const sketchBox = { x: 690, y: 110, w: 250, h: 280 };
+  const K = fit(faces.flatMap((face) => face.points), sketchBox);
   const onFace = (face, p) => Math.abs(dot3(face.normal, { x: p.x - face.points[0].x, y: p.y - face.points[0].y, z: p.z - face.points[0].z })) < 1;
   // Where a plane (one coordinate held at a value) cuts a face: a segment, or nothing.
   const cut = (face, axis, value) => {
@@ -323,6 +325,15 @@ export function renderBuildingSheet(spec, { audit = false } = {}) {
     ${text(690, 84, "3D SKETCH / 3D-SKISSE", "view-title")}
     ${sketchFaces.join("")}${roundOpenings.join("")}
   </g>`;
+
+  const interiors = interiorSketches(model, inner, (opening, quad) =>
+    `<g data-opening="${esc(opening.id)}">${openingElevation(opening, quad)}</g>`, sketchBox);
+  const interiorViews = interiors.map((drawing, i) => `
+  <g id="interior-${i + 1}" style="display:none" aria-label="Interior cutaway ${i + 1}">
+    ${text(690, 84, "INTERIOR / INTERIØR", "view-title")}
+    ${text(690, 99, i === 0 ? "From near-left · roof and near walls removed" : "From far-right · roof and near walls removed", "small")}
+    ${drawing}
+  </g>`).join("");
 
   // ---- Schedules ------------------------------------------------------------------
   const tableTop = ground + 92;
@@ -526,7 +537,7 @@ export function renderBuildingSheet(spec, { audit = false } = {}) {
     <rect class="sheet-border" x="20" y="18" width="960" height="1380" />
     ${text(500, 42, `PLAN ${spec.name}`, "sheet-title", 'text-anchor="middle"')}
     ${plan}
-    ${sketch}
+    ${sketch}${interiorViews}
     ${side}
     ${end}
     ${heightDimension}
@@ -547,7 +558,19 @@ export function renderBuildingSheet(spec, { audit = false } = {}) {
       const input = bar.querySelector("input");
       input.checked = sheet.classList.contains("audit");
       input.addEventListener("change", () => sheet.classList.toggle("audit", input.checked));
-      document.body.insertBefore(bar, sheet);
+      document.body.insertBefore(bar, sheet);${interiors.length ? `
+      const label = document.createElement("label");
+      label.className = "mode";
+      label.style.display = "block";
+      label.innerHTML = '3D view <select><option value="sketch-view">Exterior</option><option value="interior-1">Interior from near-left</option><option value="interior-2">Interior from far-right</option></select>';
+      const select = label.querySelector("select");
+      function showView() {
+        for (const option of select.options) document.getElementById(option.value).style.display = option.selected ? "inline" : "none";
+      }
+      if (location.hash === "#interior") select.value = "interior-1";
+      select.addEventListener("change", showView);
+      showView();
+      document.body.insertBefore(label, sheet);` : ""}
     })();
   </script>
 </body>

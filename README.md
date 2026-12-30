@@ -62,6 +62,18 @@ size:
   on a footprint, and a `bearingDeg` on a round building.
 - A brace runs between two points on a wall, or in one frame with `station`.
 
+### Interior cutaway
+
+Open the generated wedge sheet and use **3D view** to look in from either
+corner. The roof and the walls closest to that corner are removed. The floor,
+inside wall faces and exposed wall ends follow the plan’s inset footprint.
+Doors and windows move onto the corresponding inside face at their specified
+sill height. Open `dist/wedge.html#interior` to start inside.
+
+This first cutaway supports convex, straight-sided footprint buildings under
+a flat or single-plane roof. It depicts the inside of the shell. Internal
+partitions, furniture and finishes would need their own model data.
+
 ### Technical drawing audit mode
 
 Every sheet carries an audit layer that is off by default. Tick **Technical
