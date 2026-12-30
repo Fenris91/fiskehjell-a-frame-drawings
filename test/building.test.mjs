@@ -294,3 +294,23 @@ test("the side and end elevations put the eaves where the 3D sketch does", () =>
   assert.ok(Math.abs(Math.max(...band) - eave) < 0.2, `side elevation eave at ${Math.max(...band)}, expected ${eave}`);
   assert.ok(Math.abs(edge[0] - eave) < 0.2 && Math.abs(edge.at(-1) - eave) < 0.2, `end elevation eaves at ${edge[0]} and ${edge.at(-1)}, expected ${eave}`);
 });
+
+test("the wedge keeps each opening on the visible side of the exterior and both interior cuts", () => {
+  for (const form of [wedge.form, { ...wedge.form, roof: { kind: "flat" } }]) {
+    const html = renderBuildingSheet({ ...wedge, form });
+    for (const [view, expected] of [
+      ["sketch-view", ["D1", "D2", "W1"]],
+      ["interior-1", ["W2"]],
+      ["interior-2", ["D1", "D2", "W1"]]
+    ]) {
+      const group = html.split(`<g id="${view}"`)[1].split("\n  </g>")[0];
+      assert.deepEqual([...group.matchAll(/data-opening="([^"]+)"/g)].map(match => match[1]).sort(), expected);
+      if (view !== "sketch-view") {
+        assert.match(group, /class="floor"/);
+        assert.match(group, /class="wall-poche"/);
+        assert.doesNotMatch(group, /sketch-roof/);
+      }
+    }
+  }
+  assert.doesNotMatch(renderBuildingSheet(dome), /id="interior-1"/);
+});
