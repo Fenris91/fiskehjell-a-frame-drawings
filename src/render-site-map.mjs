@@ -4,7 +4,8 @@
 // Opened in a browser the page is also a layout editor: drag structures and
 // perimeter corners, rotate, add, remove, and copy the result back into the model.
 // Opened as site-map.html#static (the exporter does this) it is only the drawing.
-import { siteModel, validateSiteModel } from "./site-model.mjs";
+import { localAxes, toSite, metreGrid } from "./footprint-grid.mjs";
+import { siteModel, structureCorners, validateSiteModel } from "./site-model.mjs";
 
 const WIDTH = 1400;
 const HEIGHT = 1260;
@@ -23,16 +24,7 @@ function escapeText(value) {
 // [across, along] metres from its centre, or `round: true` for a circle whose
 // diameter is its width. An outline may be any simple shape, such as an L.
 function cornersOf(structure) {
-  const radians = structure.angleDeg * Math.PI / 180;
-  const across = [Math.cos(radians), -Math.sin(radians)];
-  const along = [Math.sin(radians), Math.cos(radians)];
-  const local = structure.round
-    ? Array.from({ length: 24 }, (_, index) => [Math.cos(index / 24 * 2 * Math.PI) * structure.width / 2, Math.sin(index / 24 * 2 * Math.PI) * structure.width / 2])
-    : structure.outline ?? [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([w, l]) => [w * structure.width / 2, l * structure.length / 2]);
-  return local.map(([w, l]) => [
-    structure.east + across[0] * w + along[0] * l,
-    structure.north + across[1] * w + along[1] * l
-  ]);
+  return structureCorners(structure).map(({ east, north }) => [east, north]);
 }
 
 // East grows right, north grows up.
@@ -91,7 +83,7 @@ function footprintsOverlap(first, second) {
 }
 
 // The drawing of one structure: footprint, ridge for an A-frame, name and size.
-function structureMarkup(structure, view) {
+function structureMarkup(structure, view, showGrid = false) {
   const number = (value) => Math.round(value * 10) / 10;
   const corners = cornersOf(structure);
   const points = corners.map(([east, north]) => toScreen(view, east, north).join(",")).join(" ");
@@ -124,8 +116,16 @@ function structureMarkup(structure, view) {
     const end = toScreen(view, (corners[2][0] + corners[3][0]) / 2, (corners[2][1] + corners[3][1]) / 2);
     ridge = `<line class="ridge" x1="${start[0]}" y1="${start[1]}" x2="${end[0]}" y2="${end[1]}"/>`;
   }
+  const grid = showGrid && !structure.round && !structure.outline
+    ? metreGrid(structure.length,structure.width).map(segment=>{
+        const pts=segment.map(([x,y])=>{
+          const p=toSite(structure,x-structure.length/2,y-structure.width/2);
+          return toScreen(view,p.east,p.north).join(",");
+        });
+        return `<polyline class="metre-cell" points="${pts.join(" ")}" fill="none" stroke="#58736a" stroke-width=".7" pointer-events="none"/>`;
+      }).join("") : "";
   const title = escapeText(structure.name) + (structure.role ? ` — ${escapeText(structure.role)}` : "");
-  return `<polygon class="structure structure-${escapeText(structure.category)}" points="${points}"><title>${title}</title></polygon>${ridge}${label.join("")}`;
+  return `<polygon class="structure structure-${escapeText(structure.category)}" points="${points}"><title>${title}</title></polygon>${grid}${ridge}${structure.footprintKind && room < 35 ? "" : label.join("")}`;
 }
 
 // The editor. It runs in the page; `shared` are the functions above.
@@ -139,6 +139,7 @@ function startEditor() {
   let selected = null;
   let drag = null;
   let added = 0;
+  let pending = null;
 
   const svg = document.querySelector("svg.site-map");
   const layer = svg.querySelector('[data-layer="structures"]');
@@ -157,6 +158,16 @@ function startEditor() {
     <button type="button" data-action="add" data-category="service">+ Service unit</button>
     <button type="button" data-action="add" data-category="permanent" data-shape="round">+ Round</button>
     <button type="button" data-action="add" data-category="permanent" data-shape="outline">+ Angled</button>
+    <button type="button" data-action="footprint" data-kind="square">+ Square</button>
+    <button type="button" data-action="footprint" data-kind="rectangle">+ Rectangle</button>
+    <button type="button" data-action="cancel" hidden>Cancel placement</button>
+    <button type="button" data-action="rotate" data-by="90">Turn 90° right</button>
+    <label><input type="checkbox" name="cells" checked> 1 m cells on selection</label>
+    <label><input type="checkbox" name="snapMetre"> Snap centre to 1 m</label>
+    <span class="footprint-size" hidden>
+      <label>Length (m) <input name="length" type="number" required min=".01" max="100" step="any"></label>
+      <label>Width (m) <input name="width" type="number" required min=".01" max="100" step="any"></label>
+    </span>
     <button type="button" data-action="remove">Remove</button>
     <button type="button" data-action="reset">Reset</button>
     <button type="button" data-action="copy">Copy layout</button>
@@ -169,6 +180,13 @@ function startEditor() {
   const output = bar.querySelector(".editor-output");
   document.body.classList.add("editing");
 
+  const field = name => bar.querySelector('[name="'+name+'"]');
+  const snapCentre = value => field("snapMetre").checked ? Math.round(value) : snap(value);
+  function nextId(prefix) {
+    let id;
+    do { id = `${prefix}-new-${++added}`; } while (find(id));
+    return id;
+  }
   const snap = (value) => Math.round(value * 2) / 2;
   const svgPoint = (event) => {
     const point = svg.createSVGPoint();
@@ -199,14 +217,22 @@ function startEditor() {
   function render() {
     const found = problems();
     layer.innerHTML = structures.map((structure) =>
-      `<g data-structure="${escapeText(structure.id)}" data-category="${escapeText(structure.category)}" class="${structure.id === selected ? "selected" : ""}${found.has(structure.id) ? " problem" : ""}">${structureMarkup(structure, view)}</g>`).join("");
+      `<g data-structure="${escapeText(structure.id)}" data-category="${escapeText(structure.category)}" class="${structure.id === selected ? "selected" : ""}${found.has(structure.id) ? " problem" : ""}">${structureMarkup(structure, view, selected===structure.id && field("cells").checked)}</g>`).join("");
     perimeterShape.setAttribute("points", perimeter.map(({ east, north }) => toScreen(view, east, north).join(",")).join(" "));
     handles.innerHTML = perimeter.map(({ east, north }, index) => {
       const [x, y] = toScreen(view, east, north);
       return `<circle class="handle" data-vertex="${index}" cx="${x}" cy="${y}" r="9"><title>Drag to move this corner of the perimeter</title></circle>`;
     }).join("");
     const current = find(selected);
-    readout.textContent = current
+    const editable=pending ?? (current?.footprintKind ? current : null);
+    bar.querySelector(".footprint-size").hidden=!editable;
+    bar.querySelector('[data-action=cancel]').hidden=!pending;
+    svg.style.cursor=pending?"crosshair":"";
+    if(editable){
+      field("length").value=editable.length;field("width").value=editable.width;
+      field("width").disabled=editable.footprintKind==="square";
+    }
+    readout.textContent = pending ? "Click the map to place the "+pending.footprintKind+" centre." : current
       ? `${current.name}: E ${current.east} · N ${current.north} · ${current.angleDeg}°`
       : "Select a structure to move or rotate it.";
     status.textContent = found.size
@@ -224,6 +250,17 @@ function startEditor() {
   svg.addEventListener("pointerdown", (event) => {
     const vertex = event.target.closest?.("[data-vertex]");
     const group = event.target.closest?.("[data-structure]");
+    if (pending) {
+      if (!event.isPrimary || event.button !== 0) return;
+      const at = svgPoint(event), kind = pending.footprintKind, id = nextId(kind);
+      structures.push({ ...pending, id, name: (kind === "square" ? "Square " : "Rectangle ") + added,
+        east: snapCentre(at[0]), north: snapCentre(at[1]), category: "permanent",
+        angleDeg: 0, height: 1, dimensionStatus: "approximate" });
+      selected = id;
+      pending = null;
+      render();
+      return;
+    }
     if (vertex) {
       drag = { vertex: Number(vertex.dataset.vertex) };
     } else if (group) {
@@ -243,7 +280,7 @@ function startEditor() {
       perimeter[drag.vertex].east = snap(at[0]); perimeter[drag.vertex].north = snap(at[1]);
     } else {
       const structure = find(drag.id);
-      structure.east = snap(at[0] + drag.offset[0]); structure.north = snap(at[1] + drag.offset[1]);
+      structure.east = snapCentre(at[0] + drag.offset[0]); structure.north = snapCentre(at[1] + drag.offset[1]);
     }
     render();
   });
@@ -261,12 +298,20 @@ function startEditor() {
     const button = event.target.closest("button");
     if (!button) return;
     const action = button.dataset.action;
+    if (action === "footprint") {
+      const kind = button.dataset.kind;
+      pending = { footprintKind: kind, length: kind === "square" ? 1 : 4, width: kind === "square" ? 1 : 2 };
+      selected = null;
+      render();
+      return;
+    }
+    if (action === "cancel") { pending = null; render(); return; }
     if (action === "rotate") rotate(Number(button.dataset.by));
     if (action === "add") {
-      added += 1;
+      pending=null;
       const mobile = button.dataset.category === "mobile", shape = button.dataset.shape;
       const kind = shape === "round" ? ["round", "Round"] : shape === "outline" ? ["angled", "Angled"] : mobile ? ["container", "Container"] : ["service-unit", "Service unit"];
-      const structure = { id: `${kind[0]}-new-${added}`, name: `${kind[1]} ${added}`,
+      const structure = { id: nextId(kind[0]), name: `${kind[1]} ${added}`,
         category: button.dataset.category, east: snap((view.e0 + view.e1) / 2), north: snap((view.n0 + view.n1) / 2),
         width: shape ? 6 : mobile ? 2.5 : 6, length: shape === "outline" ? 9 : shape ? 6 : mobile ? 6 : 4, height: 3, angleDeg: 0, dimensionStatus: "approximate" };
       if (shape === "round") structure.round = true;
@@ -277,17 +322,30 @@ function startEditor() {
     if (action === "remove" && selected && selected !== data.origin) {
       structures = structures.filter((structure) => structure.id !== selected); selected = null; render();
     }
-    if (action === "reset") { structures = clone(data.structures); perimeter = clone(data.perimeter); selected = null; output.hidden = true; render(); }
+    if (action === "reset") { pending=null; structures = clone(data.structures); perimeter = clone(data.perimeter); selected = null; output.hidden = true; render(); }
     if (action === "copy") {
       output.value = layoutText(); output.hidden = false; output.select();
       navigator.clipboard?.writeText(output.value).catch(() => {});
     }
   });
+  field("cells").onchange=render;
+  for(const key of ["length","width"]){
+    field(key).onchange=()=>{
+      const current=pending??find(selected),input=field(key);
+      if(!current?.footprintKind)return;
+      if(!input.checkValidity()||!Number.isFinite(input.valueAsNumber)){input.reportValidity();render();return;}
+      current[key]=input.valueAsNumber;
+      if(current.footprintKind==="square")current.width=current.length;
+      render();
+    };
+  }
   document.addEventListener("keydown", (event) => {
+    if(pending&&event.key==="Escape"){pending=null;render();return;}
     const structure = find(selected);
-    if (!structure || event.target.closest("textarea")) return;
-    const step = { ArrowLeft: [-0.5, 0], ArrowRight: [0.5, 0], ArrowUp: [0, 0.5], ArrowDown: [0, -0.5] }[event.key];
-    if (step) { structure.east = snap(structure.east + step[0]); structure.north = snap(structure.north + step[1]); event.preventDefault(); render(); }
+    if (!structure || event.target.closest("textarea,input,select")) return;
+    const stride = field("snapMetre").checked ? 1 : 0.5;
+    const step = { ArrowLeft: [-stride, 0], ArrowRight: [stride, 0], ArrowUp: [0, stride], ArrowDown: [0, -stride] }[event.key];
+    if (step) { structure.east = snapCentre(structure.east + step[0]); structure.north = snapCentre(structure.north + step[1]); event.preventDefault(); render(); }
     if (event.key === "[") rotate(-15);
     if (event.key === "]") rotate(15);
   });
@@ -295,7 +353,7 @@ function startEditor() {
 }
 // ---------------------------------------------------------------------------
 
-const SHARED = [escapeText, cornersOf, toScreen, insidePolygon, footprintsOverlap, structureMarkup, startEditor];
+const SHARED = [localAxes,toSite,metreGrid,structureCorners,escapeText, cornersOf, toScreen, insidePolygon, footprintsOverlap, structureMarkup, startEditor];
 
 function bounds(model) {
   const points = [
@@ -443,6 +501,7 @@ export function renderSiteMap(model = siteModel) {
     .editor-readout { margin-left: 6px; }
     .editor-status { color: #1a7f4b; }
     .editor-status.bad { color: #c02626; font-weight: 700; }
+    .footprint-size input { width: 5em; }
     .editor-output { flex-basis: 100%; width: 100%; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; }
     @media print { .editor, [data-layer="handles"] { display: none; } }
   </style>
